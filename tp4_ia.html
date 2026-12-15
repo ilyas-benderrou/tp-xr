@@ -6,6 +6,7 @@
 <title>TP4 - IA dans une application XR (détection d'objets)</title>
 <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@tensorflow-models/coco-ssd@2.2.3/dist/coco-ssd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-wasm@4.22.0/dist/tf-backend-wasm.min.js"></script>
 <style>
   body { margin: 0; font-family: system-ui, sans-serif; background: #111; color: #fff; }
   #zone { position: relative; width: 100vw; max-width: 640px; min-height: 200px; margin: 0 auto; background: #000; }
@@ -59,18 +60,66 @@ let modele = null, historique = [], humainOK = false, derniereMesure = performan
 $('seuil').oninput = e => $('vSeuil').textContent = (+e.target.value).toFixed(2);
 $('confirmer').onclick = () => { humainOK = true; };
 
+/* Téléchargement du modèle (18 Mo) avec progression visible */
+const MODELE = 'https://storage.googleapis.com/tfjs-models/savedmodel/ssdlite_mobilenet_v2/';
+async function telechargerModele() {
+  const rep = await fetch(MODELE + 'model.json');
+  if (!rep.ok) throw new Error('modèle inaccessible (' + rep.status + ')');
+  const json = await rep.json();
+  const fichiers = json.weightsManifest.flatMap(g => g.paths);
+  let recu = 0;
+  const morceaux = await Promise.all(fichiers.map(async f => {
+    const r = await fetch(MODELE + f);
+    if (!r.ok) throw new Error('modèle inaccessible (' + r.status + ')');
+    const lecteur = r.body.getReader(), parts = [];
+    for (;;) {
+      const { done, value } = await lecteur.read();
+      if (done) break;
+      parts.push(value); recu += value.length;
+      $('statut').textContent = 'Téléchargement du modèle : ' + (recu / 1e6).toFixed(1) + ' / 18 Mo';
+    }
+    return new Blob(parts);
+  }));
+  return tf.io.fromMemory({
+    modelTopology: json.modelTopology, format: json.format, generatedBy: json.generatedBy, convertedBy: json.convertedBy,
+    weightSpecs: json.weightsManifest.flatMap(g => g.weights),
+    weightData: await new Blob(morceaux).arrayBuffer()
+  });
+}
+
+/* Moteur de calcul : WebGL (puce graphique), sinon WASM (processeur) s'il échoue ou se bloque */
+const delai = (p, ms) => Promise.race([p, new Promise((_, non) => setTimeout(() => non(new Error('trop long')), ms))]);
+async function preparer(poids, moteur) {
+  $('statut').textContent = 'Préparation de l\'IA (' + moteur + ')...';
+  await new Promise(r => setTimeout(r, 50));                  // laisse le temps d'afficher le message
+  if (!await tf.setBackend(moteur)) throw new Error('moteur ' + moteur + ' indisponible');
+  await tf.ready();
+  return cocoSsd.load({ modelUrl: poids });
+}
+
 $('start').onclick = async () => {
-   try {
-     $('statut').textContent = 'Chargement du modèle (10-20 s la première fois)...';
-     modele = await cocoSsd.load();                 // modèle léger, exécuté SUR le téléphone
-     const flux = await navigator.mediaDevices.getUserMedia(
-       { video: { facingMode: { ideal: 'environment' }, width: 640, height: 480 }, audio: false });
-     video.srcObject = flux; await video.play();
-     canvas.width = video.videoWidth; canvas.height = video.videoHeight;
-     $('statut').textContent = 'Les images restent sur votre téléphone (traitement local).';
-     boucle();
-   } catch (e) { $('statut').textContent = 'Erreur : ' + e.message; }
+  $('start').disabled = true;
+  try {
+    // 1) la caméra d'abord : l'image s'affiche tout de suite
+    $('statut').textContent = 'Ouverture de la caméra...';
+    const flux = await navigator.mediaDevices.getUserMedia(
+      { video: { facingMode: { ideal: 'environment' }, width: 640, height: 480 }, audio: false });
+    video.srcObject = flux; await video.play();
+    canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+    // 2) ensuite le modèle, exécuté SUR le téléphone
+    const poids = await telechargerModele();
+    tf.wasm.setWasmPaths('https://cdn.jsdelivr.net/npm/@tensorflow/tfjs-backend-wasm@4.22.0/dist/');
+    if (new URLSearchParams(location.search).get('moteur') === 'wasm') modele = await preparer(poids, 'wasm');
+    else {
+      try { modele = await delai(preparer(poids, 'webgl'), 25000); }
+      catch (e) { console.warn(e); modele = await preparer(poids, 'wasm'); }
+    }
+    $('statut').textContent = 'Les images restent sur votre téléphone (traitement local).';
+    derniereMesure = performance.now();
+    boucle().catch(erreur);
+  } catch (e) { erreur(e); }
 };
+function erreur(e) { $('statut').textContent = 'Erreur : ' + e.message; $('start').disabled = false; }
 
 async function boucle() {
   const t0 = performance.now();
@@ -102,7 +151,7 @@ async function boucle() {
   $('ms').textContent = dt.toFixed(0);
   const now = performance.now(); $('fps').textContent = (1000 / (now - derniereMesure)).toFixed(1);
   derniereMesure = now;
-  requestAnimationFrame(boucle);
+  requestAnimationFrame(() => boucle().catch(erreur));
 }
 </script>
 </body>
