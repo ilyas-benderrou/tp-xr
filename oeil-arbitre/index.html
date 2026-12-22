@@ -1,0 +1,389 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<title>L'Œil de l'arbitre</title>
+<script src="https://cdn.jsdelivr.net/npm/aframe@1.7.1/dist/aframe-v1.7.1.min.js"></script>
+<style>
+  :root { --nuit: #10231b; --craie: #f3f5ef; --jaune: #ffd21f; --rouge: #e0322b; --vert: #2f9e58; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--nuit); color: var(--craie); font: 17px/1.45 system-ui, sans-serif; }
+  .page { position: fixed; inset: 0; z-index: 10; overflow: auto; background: var(--nuit);
+          padding: max(20px, env(safe-area-inset-top)) max(24px, env(safe-area-inset-right)) 28px max(24px, env(safe-area-inset-left)); }
+  .page > div { max-width: 640px; margin: 0 auto; }
+  .page[hidden], #tourner[hidden] { display: none; }
+  h1 { font-size: 34px; line-height: 1.1; margin: 8px 0; }
+  h2 { font-size: 24px; margin: 8px 0; }
+  label { display: block; margin: 18px 0; }
+  input { font: inherit; padding: 10px 12px; width: 10em; border: 2px solid #5d7568; border-radius: 6px; background: #0a1711; color: inherit; }
+  button { font: 600 18px/1.2 system-ui, sans-serif; padding: 14px 20px; margin: 4px 8px 8px 0; border: 0; border-radius: 6px;
+           background: var(--jaune); color: #1b1700; cursor: pointer; }
+  button.second { background: #2b4739; color: var(--craie); }
+  button:focus-visible, input:focus-visible { outline: 3px solid #fff; outline-offset: 2px; }
+  #alerte { color: #ffb4a8; min-height: 1.5em; }
+  table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 15px; }
+  th, td { text-align: left; padding: 8px 10px 8px 0; border-bottom: 1px solid #34513f; vertical-align: top; }
+  .ok { color: #7fe0a2; } .ko { color: #ff9c90; }
+  #trait { position: fixed; left: 50%; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #000; z-index: 5; display: none; }
+  #tourner { position: fixed; inset: 0; z-index: 9; display: grid; place-items: center; background: var(--nuit); font-size: 24px; text-align: center; padding: 24px; }
+  #quitter { position: fixed; z-index: 6; left: 10px; top: 10px; margin: 0; padding: 8px 12px; font-size: 14px; opacity: .75; display: none; }
+</style>
+<script>
+/* ---------- Ecran coupe en deux (meme image pour les deux yeux : la video n'a pas de relief) ---------- */
+let casque = false;
+AFRAME.registerComponent('deux-yeux', {
+  init() {
+    const scene = this.el, poser = () => {
+      const r = scene.renderer, rendre = r.render.bind(r);
+      r.render = (s, cam) => {
+        if (!casque || r.getRenderTarget()) return rendre(s, cam);
+        const w = r.domElement.clientWidth, h = r.domElement.clientHeight, aspect = cam.aspect;
+        cam.aspect = w / 2 / h; cam.updateProjectionMatrix();
+        r.setScissorTest(true);
+        for (const x of [0, w / 2]) { r.setViewport(x, 0, w / 2, h); r.setScissor(x, 0, w / 2, h); rendre(s, cam); }
+        r.setScissorTest(false); r.setViewport(0, 0, w, h);
+        cam.aspect = aspect; cam.updateProjectionMatrix();
+      };
+    };
+    scene.renderer ? poser() : scene.addEventListener('render-target-loaded', poser);
+  },
+  tick(t, dt) { if (window.jeu) jeu.tic(Math.min(dt, 200) / 1000); }
+});
+</script>
+</head>
+<body>
+<section class="page" id="menu"><div>
+  <h1>L'Œil de l'arbitre</h1>
+  <p>Vous êtes l'arbitre. Regardez l'action autour de vous, puis fixez votre décision du regard. La VAR vous montre ensuite la réponse.</p>
+  <label>Code du participant (pas de nom)<br><input id="code" maxlength="12" autocomplete="off" placeholder="P1"></label>
+  <button id="bCasque">Jouer avec le casque</button>
+  <button id="bSans" class="second">Jouer sans casque</button>
+  <p id="alerte" role="alert"></p>
+</div></section>
+
+<section class="page" id="bilan" hidden><div>
+  <h2>Résultat</h2>
+  <p id="resume"></p>
+  <table><thead><tr><th>Action</th><th>Votre décision</th><th>Bonne réponse</th><th>Temps</th></tr></thead><tbody id="lignes"></tbody></table>
+  <button id="bCsv">Exporter le CSV</button>
+  <button id="bMenu" class="second">Nouveau joueur</button>
+  <button id="bEffacer" class="second">Effacer les parties enregistrées</button>
+  <p id="nbParties"></p>
+</div></section>
+
+<div id="tourner" hidden>Tournez le téléphone à l'horizontale</div>
+<div id="trait"></div>
+<button id="quitter" class="second">Quitter</button>
+
+<a-scene deux-yeux xr-mode-ui="enabled: false" device-orientation-permission-ui="enabled: false"
+         renderer="antialias: true; colorManagement: true" loading-screen="enabled: false">
+  <a-assets timeout="1000">
+    <video id="film" muted playsinline webkit-playsinline preload="auto" crossorigin="anonymous"></video>
+    <video id="ralenti" muted playsinline webkit-playsinline preload="auto" crossorigin="anonymous"></video>
+  </a-assets>
+  <a-entity id="monde">
+    <a-videosphere id="sphere" src="#film" rotation="0 -90 0" visible="false" segments-width="64" segments-height="40"></a-videosphere>
+  </a-entity>
+  <a-entity id="tableau" position="0 1.6 0"></a-entity>
+  <a-entity id="tete" camera look-controls="pointerLockEnabled: false" position="0 1.6 0">
+    <a-entity id="viseur" position="0 0 -1.2" visible="false">
+      <a-ring radius-inner="0.009" radius-outer="0.014" material="shader: flat; color: #fff; depthTest: false; transparent: true"></a-ring>
+      <a-ring id="jauge" radius-inner="0.02" radius-outer="0.029" theta-start="90" theta-length="0.1"
+              material="shader: flat; color: #ffd21f; depthTest: false; transparent: true"></a-ring>
+    </a-entity>
+  </a-entity>
+</a-scene>
+
+<script>
+const $ = id => document.getElementById(id);
+const film = $('film'), ralenti = $('ralenti'), CLE = 'oeil-arbitre-parties';
+const COUL = { fond: '#10231b', craie: '#f3f5ef', jaune: '#ffd21f', rouge: '#e0322b', vert: '#2f9e58', bouton: '#234536' };
+// ?videos=dossier : pour essayer les videos d'un autre dossier
+// ?scenes=penalty,main : pour ne jouer que certaines actions
+const params = new URLSearchParams(location.search), demande = params.get('videos') || '';
+const FILTRE = (params.get('scenes') || '').split(',').filter(Boolean);
+const DOSSIER = /^[\w-]+$/.test(demande) ? demande : 'videos';
+
+/* ---------- Panneaux dessines sur canvas ---------- */
+function couper(c, texte, largeur) {
+  const lignes = []; let l = '';
+  for (const mot of texte.split(' ')) {
+    const essai = l ? l + ' ' + mot : mot;
+    if (c.measureText(essai).width > largeur && l) { lignes.push(l); l = mot; } else l = essai;
+  }
+  return lignes.concat(l);
+}
+function panneau({ w, h, blocs, fond = COUL.fond, bord }) {
+  const P = 400, cv = document.createElement('canvas'); // 400 px par metre
+  cv.width = w * P; cv.height = h * P;
+  const c = cv.getContext('2d');
+  c.fillStyle = fond; c.fillRect(0, 0, cv.width, cv.height);
+  if (bord) { c.fillStyle = bord; c.fillRect(0, 0, 18, cv.height); }
+  const marge = 48, prets = blocs.map(b => {
+    c.font = `${b.gras ? 700 : 400} ${b.t}px system-ui, sans-serif`;
+    return { ...b, lignes: couper(c, b.texte, cv.width - 2 * marge) };
+  });
+  const haut = prets.reduce((s, b) => s + b.lignes.length * b.t * 1.25, 0) + (prets.length - 1) * 14;
+  let y = Math.max(20, (cv.height - haut) / 2);
+  c.textBaseline = 'top';
+  for (const b of prets) {
+    c.font = `${b.gras ? 700 : 400} ${b.t}px system-ui, sans-serif`; c.fillStyle = b.coul || COUL.craie;
+    c.textAlign = b.centre ? 'center' : 'left';
+    for (const l of b.lignes) { c.fillText(l, b.centre ? cv.width / 2 : marge, y); y += b.t * 1.25; }
+    y += 14;
+  }
+  const tex = new AFRAME.THREE.CanvasTexture(cv);
+  tex.colorSpace = AFRAME.THREE.SRGBColorSpace; tex.anisotropy = 4;
+  const m = new AFRAME.THREE.Mesh(new AFRAME.THREE.PlaneGeometry(w, h),
+    new AFRAME.THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.96, toneMapped: false }));
+  return m;
+}
+
+/* ---------- Le jeu ---------- */
+const jeu = window.jeu = {
+  conf: null, etat: 'menu', n: 0, reponses: [], boutons: [], vise: null, fixe: 0, reste: 0, pause: false, loin: 0, partie: 0,
+
+  yaw() { const d = new AFRAME.THREE.Vector3(); $('tete').object3D.getWorldDirection(d); return Math.atan2(d.x, d.z); },
+
+  vider() {
+    const o = $('tableau').object3D;
+    for (const m of [...o.children]) { o.remove(m); m.geometry.dispose(); m.material.map?.dispose(); m.material.dispose(); }
+    this.boutons = []; this.vise = null; this.fixe = 0; this.barre = null; this.jauge(0);
+  },
+  recentrer() { $('tableau').object3D.rotation.y = this.yaw(); this.loin = 0; },
+  mettre(m, x, y, z = -3) { m.position.set(x, y, z); $('tableau').object3D.add(m); return m; },
+  bouton(texte, x, y, w, action) {
+    const h = 0.42, m = this.mettre(panneau({ w, h, fond: COUL.bouton, blocs: [{ texte, t: w > 2 ? 60 : 54, gras: true, centre: true }] }), x, y, -2.9);
+    m.userData.action = action; this.boutons.push(m); return m;
+  },
+  jauge(k) {
+    const g = $('jauge'); g.object3D.visible = k > 0;
+    if (k > 0) g.setAttribute('geometry', { thetaLength: -360 * Math.min(k, 1) });
+  },
+
+  tic(dt) {
+    if (this.pause || this.etat === 'menu') return;
+    if (this.etat === 'question') {
+      this.reste -= dt;
+      if (this.barre) this.barre.scale.x = Math.max(this.reste / this.conf.temps_decision, 0.001);
+      if (this.reste <= 0) return this.repondre(-1);
+    }
+    if (!this.boutons.length) return;
+    // Les boutons reviennent devant le joueur s'il regarde ailleurs
+    let ecart = this.yaw() - $('tableau').object3D.rotation.y;
+    ecart = Math.abs(Math.atan2(Math.sin(ecart), Math.cos(ecart)));
+    this.loin = ecart > 0.96 ? this.loin + dt : 0;
+    if (this.loin > 0.6) this.recentrer();
+    // Regard : le bouton au centre de la vue se remplit
+    // (calcul direct sur le rectangle : la tete et le tableau ont la meme origine)
+    const T = AFRAME.THREE, d = $('tete').object3D.getWorldDirection(new T.Vector3()).negate();
+    d.applyAxisAngle(new T.Vector3(0, 1, 0), -$('tableau').object3D.rotation.y);
+    const touche = this.boutons.find(b => {
+      const k = b.position.z / d.z, g = b.geometry.parameters, marge = b === this.vise ? 0.06 : 0;
+      return k > 0 && Math.abs(d.x * k - b.position.x) < g.width / 2 + marge && Math.abs(d.y * k - b.position.y) < g.height / 2 + marge / 2;
+    }) || null;
+    if (touche !== this.vise) {
+      this.vise?.scale.setScalar(1); this.vise = touche; this.fixe = 0; touche?.scale.setScalar(1.06);
+    }
+    if (touche) this.fixe += dt;
+    this.jauge(touche ? this.fixe / this.conf.temps_regard : 0);
+    if (touche && this.fixe >= this.conf.temps_regard) { const a = touche.userData.action; this.vider(); a(); }
+  },
+
+  message(titre, texte, boutons) {
+    this.vider(); this.recentrer();
+    this.mettre(panneau({ w: 2.8, h: 1.3, bord: COUL.jaune, blocs: [{ texte: titre, t: 68, gras: true }, { texte, t: 50 }] }), 0, 0.42);
+    boutons.forEach(([t, a], i) => this.bouton(t, (i - (boutons.length - 1) / 2) * 1.5, -0.6, 1.4, a));
+  },
+
+  /* Lit une video jusqu'au bout ; rend false si elle ne se charge pas */
+  lire(v, fichier) {
+    return new Promise(fini => {
+      const partie = this.partie, clore = r => { v.onended = v.onerror = null; clearInterval(garde); fini(partie === this.partie ? r : null); };
+      let dernier = -1, bloque = 0;
+      const garde = setInterval(() => {           // video qui n'avance plus pendant 20 s = echec
+        if (partie !== this.partie) return clore(null);
+        if (this.pause) return;
+        bloque = v.currentTime === dernier ? bloque + 1 : 0; dernier = v.currentTime;
+        if (bloque > 20) clore(false);
+      }, 1000);
+      v.onended = () => clore(true); v.onerror = () => clore(false);
+      const url = `${DOSSIER}/${fichier}`;
+      if (v.getAttribute('src') !== url) { v.src = url; v.load(); } else v.currentTime = 0;
+      v.play().catch(e => { if (e.name !== 'AbortError' && !this.pause) clore(false); });
+    });
+  },
+  prechauffer(v, fichier) { v.src = `${DOSSIER}/${fichier}`; v.load(); },
+
+  accueil() {
+    this.etat = 'attente';
+    this.message('Vous êtes l\'arbitre', `Observez l'action, puis fixez votre décision pendant ${virgule(this.conf.temps_regard)} s. Vous avez ${this.conf.temps_decision} s pour décider.`,
+      [['Commencer', () => this.action()]]);
+  },
+
+  async action() {
+    const s = this.conf.scenes[this.n];
+    this.etat = 'video'; this.vider(); $('viseur').object3D.visible = false;
+    $('monde').object3D.rotation.y = this.yaw();       // l'action demarre devant le joueur
+    $('sphere').setAttribute('color', '#fff'); $('sphere').setAttribute('visible', true);
+    const ok = await this.lire(film, s.video);
+    if (ok === null) return;
+    $('viseur').object3D.visible = true;
+    if (!ok) { this.etat = 'attente'; return this.message('Vidéo indisponible', `Le fichier ${s.video} ne se charge pas. Vérifiez la connexion.`, [['Réessayer', () => { film.removeAttribute('src'); this.action(); }]]); }
+    this.prechauffer(ralenti, s.var);
+    this.question();
+  },
+
+  question() {
+    const s = this.conf.scenes[this.n];
+    this.vider(); this.recentrer(); sifflet();
+    this.mettre(panneau({ w: 2.8, h: 0.72, bord: COUL.jaune, blocs: [{ texte: s.question, t: 52, gras: true }] }), 0, 0.62);
+    const T = AFRAME.THREE, g = new T.PlaneGeometry(2.8, 0.05); g.translate(1.4, 0, 0);
+    this.barre = this.mettre(new T.Mesh(g, new T.MeshBasicMaterial({ color: COUL.jaune, toneMapped: false })), -1.4, 0.21);
+    s.choix.forEach((t, i) => this.bouton(t, 0, -0.12 - i * 0.5, 2.4, () => this.repondre(i)));
+    this.reste = this.conf.temps_decision; this.etat = 'question';
+  },
+
+  repondre(i) {
+    const s = this.conf.scenes[this.n];
+    this.reponses.push({ id: s.id, titre: s.titre, choix: i, texte: i < 0 ? 'Pas de décision' : s.choix[i], juste: i === s.bonne_reponse,
+      bonne: s.choix[s.bonne_reponse], temps: Math.min(this.conf.temps_decision - this.reste, this.conf.temps_decision) });
+    this.var();
+  },
+
+  async var() {
+    const s = this.conf.scenes[this.n], r = this.reponses.at(-1), T = AFRAME.THREE;
+    this.etat = 'var'; this.vider(); this.recentrer();
+    $('sphere').setAttribute('color', '#3a3a3a');
+    const tex = new T.VideoTexture(ralenti); tex.colorSpace = T.SRGBColorSpace;
+    this.mettre(new T.Mesh(new T.PlaneGeometry(2.9, 1.63), new T.MeshBasicMaterial({ map: tex, toneMapped: false })), 0, 0.42);
+    this.mettre(panneau({ w: 0.62, h: 0.24, fond: COUL.rouge, blocs: [{ texte: 'VAR', t: 56, gras: true, centre: true }] }), -1.14, 1.11, -2.97);
+    const ok = await this.lire(ralenti, s.var);
+    if (ok === null) return;
+    const titre = r.juste ? 'Bonne décision' : r.choix < 0 ? 'Temps écoulé' : 'Mauvaise décision';
+    this.mettre(panneau({ w: 2.9, h: 1.36, bord: r.juste ? COUL.vert : COUL.rouge, blocs: [
+      { texte: `${titre} : ${r.bonne}`, t: 56, gras: true, coul: r.juste ? '#7fe0a2' : '#ff9c90' },
+      { texte: s.explication, t: 44 }, { texte: s.article_ifab + (ok ? '' : ' (vidéo VAR indisponible)'), t: 36, coul: COUL.jaune }] }), 0, -1.11);
+    const dernier = this.n === this.conf.scenes.length - 1;
+    if (!dernier) this.prechauffer(film, this.conf.scenes[this.n + 1].video);
+    if (ok) this.bouton('Revoir', -0.8, -2.05, 1.3, () => this.var());
+    this.bouton(dernier ? 'Résultat' : 'Action suivante', ok ? 0.65 : 0, -2.05, 1.5, () => { if (dernier) this.resultat(); else { this.n++; this.action(); } });
+  },
+
+  resultat() {
+    this.etat = 'resultat'; enregistrer(this.reponses);
+    const j = this.reponses.filter(r => r.juste).length, m = moyenne(this.reponses);
+    const faux = this.reponses.filter(r => !r.juste).map(r => r.titre);
+    this.message(`${j} bonnes décisions sur ${this.reponses.length}`,
+      `Temps moyen : ${virgule(m)} s. ` + (faux.length ? `À revoir : ${faux.join(', ')}.` : 'Aucune erreur.'),
+      [['Rejouer', () => this.debut()], ['Détail et CSV', () => { quitter(); afficherBilan(); }]]);
+  },
+
+  debut() { this.partie++; this.n = 0; this.reponses = []; this.prechauffer(film, this.conf.scenes[0].video); this.accueil(); }
+};
+
+/* ---------- Resultats et CSV ---------- */
+const virgule = x => x.toFixed(1).replace('.', ',');
+const moyenne = r => r.reduce((s, x) => s + x.temps, 0) / Math.max(r.length, 1);
+const parties = () => { try { return JSON.parse(localStorage.getItem(CLE)) || []; } catch { return []; } };
+function enregistrer(reponses) {
+  const p = parties(), date = new Date().toISOString(), code = $('code').value.trim() || 'anonyme';
+  p.push({ code, date, mode: casque ? 'casque' : 'sans casque', reponses });
+  try { localStorage.setItem(CLE, JSON.stringify(p)); } catch { jeu.nonEnregistre = p; }
+}
+const toutes = () => jeu.nonEnregistre || parties();
+function csv() {
+  const q = v => { let s = String(v); if (/^[=+\-@]/.test(s)) s = "'" + s; return `"${s.replace(/"/g, '""')}"`; };
+  const l = [['participant', 'date', 'mode', 'action', 'decision', 'bonne_reponse', 'juste', 'hors_temps', 'temps_s']];
+  for (const p of toutes()) for (const r of p.reponses)
+    l.push([p.code, p.date, p.mode, r.id, r.texte, r.bonne, r.juste ? 1 : 0, r.choix < 0 ? 1 : 0, r.temps.toFixed(2)]);
+  return '\ufeff' + l.map(x => x.map(q).join(';')).join('\r\n');
+}
+async function exporter() {
+  const f = new File([csv()], 'oeil-arbitre.csv', { type: 'text/csv' });
+  if (matchMedia('(pointer: coarse)').matches && navigator.canShare?.({ files: [f] })) {
+    try { return await navigator.share({ files: [f] }); } catch (e) { if (e.name === 'AbortError') return; }
+  }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+function afficherBilan() {
+  const r = jeu.reponses, t = $('lignes'); t.replaceChildren();
+  $('resume').textContent = `${r.filter(x => x.juste).length} bonnes décisions sur ${r.length}. Temps moyen : ${virgule(moyenne(r))} s.`;
+  for (const x of r) {
+    const tr = t.insertRow();
+    for (const v of [x.titre, x.texte, x.bonne, virgule(x.temps) + ' s']) tr.insertCell().textContent = v;
+    tr.cells[1].className = x.juste ? 'ok' : 'ko';
+  }
+  $('nbParties').textContent = `Parties enregistrées sur ce téléphone : ${toutes().length}`;
+  $('bilan').hidden = false;
+}
+
+/* ---------- Son, capteurs, pause ---------- */
+let audio = null, veille = null;
+function sifflet() {
+  if (!audio) return;
+  const t = audio.currentTime, o = audio.createOscillator(), v = audio.createOscillator(), vg = audio.createGain(), g = audio.createGain();
+  o.type = 'triangle'; o.frequency.value = 2900; v.frequency.value = 38; vg.gain.value = 160;
+  g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(0.18, t + 0.02); g.gain.setValueAtTime(0.18, t + 0.4); g.gain.linearRampToValueAtTime(0, t + 0.5);
+  v.connect(vg).connect(o.frequency); o.connect(g).connect(audio.destination);
+  o.start(t); v.start(t); o.stop(t + 0.55); v.stop(t + 0.55);
+}
+async function garderAllume() { try { veille = await navigator.wakeLock?.request('screen'); } catch { /* facultatif */ } }
+
+async function lancer(avecCasque) {
+  $('alerte').textContent = '';
+  try { audio ||= new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch { audio = null; }
+  // iPhone : l'autorisation des capteurs doit etre demandee pendant l'appui sur le bouton
+  if (window.DeviceOrientationEvent?.requestPermission) {
+    let rep = 'denied';
+    try { rep = await DeviceOrientationEvent.requestPermission(); } catch { /* refus deja memorise */ }
+    if (rep !== 'granted' && avecCasque) {   // sans casque, on peut tourner la vue au doigt
+      $('alerte').textContent = 'Sans l\'accès aux mouvements, la vue ne suit pas votre tête. Appuyez encore sur le bouton et choisissez Autoriser. Si rien ne s\'affiche, fermez cet onglet Safari et rouvrez la page.';
+      return;
+    }
+    const sc = document.querySelector('a-scene'), ui = sc.components['device-orientation-permission-ui'];
+    if (rep === 'granted' && !ui.permissionGranted) { ui.permissionGranted = true; sc.emit('deviceorientationpermissiongranted'); }
+  }
+  if (!jeu.conf) {
+    try {
+      const r = await fetch('scenes.json'); if (!r.ok) throw new Error(r.status);
+      const conf = await r.json(), choisies = conf.scenes.filter(s => FILTRE.includes(s.id));
+      if (choisies.length) conf.scenes = choisies;
+      jeu.conf = conf;
+    } catch { $('alerte').textContent = 'Le fichier scenes.json ne se charge pas. Ouvrez la page depuis un site (https), pas en double-cliquant le fichier.'; return; }
+  }
+  casque = avecCasque; garderAllume();
+  $('menu').hidden = $('bilan').hidden = true;
+  $('trait').style.display = casque ? 'block' : 'none'; $('quitter').style.display = 'block';
+  $('viseur').object3D.visible = true; verifierPause(); jeu.debut();
+}
+function quitter() {
+  jeu.partie++; jeu.etat = 'menu'; jeu.vider(); film.pause(); ralenti.pause(); casque = false; veille?.release?.(); veille = null;
+  $('sphere').setAttribute('visible', false); $('viseur').object3D.visible = false;
+  $('trait').style.display = $('quitter').style.display = 'none'; $('tourner').hidden = true; jeu.pause = false;
+}
+function verifierPause() {
+  if (jeu.etat === 'menu' && !$('menu').hidden) return;
+  const debout = casque && innerHeight > innerWidth;
+  $('tourner').hidden = !debout;
+  const p = debout || document.hidden, avant = jeu.pause;
+  jeu.pause = p;
+  const v = jeu.etat === 'video' ? film : jeu.etat === 'var' ? ralenti : null;
+  if (p) { film.pause(); ralenti.pause(); }
+  else if (avant) { if (v && !v.ended) v.play().catch(() => {}); audio?.resume(); garderAllume(); }
+}
+addEventListener('resize', verifierPause); document.addEventListener('visibilitychange', verifierPause);
+
+$('bCasque').onclick = () => lancer(true);
+$('bSans').onclick = () => lancer(false);
+$('quitter').onclick = () => { quitter(); $('menu').hidden = false; };
+$('bMenu').onclick = () => { $('bilan').hidden = true; $('code').value = ''; $('menu').hidden = false; };
+$('bCsv').onclick = exporter;
+$('bEffacer').onclick = () => { if (confirm('Effacer toutes les parties enregistrées sur cet appareil ?')) { localStorage.removeItem(CLE); jeu.nonEnregistre = null; $('nbParties').textContent = 'Parties enregistrées sur ce téléphone : 0'; } };
+</script>
+</body>
+</html>

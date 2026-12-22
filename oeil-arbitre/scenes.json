@@ -1,0 +1,62 @@
+{
+  "edition_ifab": "Lois du Jeu, version en ligne lue sur theifab.com le 22/12/2026",
+  "temps_decision": 8,
+  "temps_regard": 1.5,
+  "scenes": [
+    {
+      "id": "penalty",
+      "titre": "Tacle dans la surface",
+      "video": "penalty_arbitre.mp4",
+      "var": "penalty_var.mp4",
+      "question": "Le défenseur bleu tacle. Que sifflez-vous ?",
+      "choix": ["Jouez, pas de faute", "Penalty", "Coup franc indirect"],
+      "bonne_reponse": 1,
+      "explication": "Le défenseur ne touche pas le ballon : il fauche la jambe de l'attaquant. Cette faute vaut un coup franc direct. Commise par un défenseur dans sa propre surface, elle devient un penalty.",
+      "article_ifab": "Loi 12 (fautes) et Loi 14 (penalty)"
+    },
+    {
+      "id": "horsjeu",
+      "titre": "Passe en profondeur",
+      "video": "horsjeu_arbitre.mp4",
+      "var": "horsjeu_var.mp4",
+      "question": "L'attaquant rouge reçoit la passe. Votre décision ?",
+      "choix": ["Hors-jeu", "Position correcte, jouez"],
+      "bonne_reponse": 0,
+      "explication": "On juge au moment où la passe part. L'attaquant est alors plus près du but que le ballon et que l'avant-dernier adversaire, puis il joue le ballon. Les bras ne comptent pas.",
+      "article_ifab": "Loi 11 (hors-jeu)"
+    },
+    {
+      "id": "main",
+      "titre": "Tir vers le but",
+      "video": "main_arbitre.mp4",
+      "var": "main_var.mp4",
+      "question": "Le tir est dévié par le défenseur bleu. Que sifflez-vous ?",
+      "choix": ["Jouez", "Corner", "Penalty"],
+      "bonne_reponse": 2,
+      "explication": "Le ballon touche la main levée au-dessus de la tête : le bras agrandit le corps de façon non naturelle. C'est une main punissable et, dans la surface du défenseur, un penalty.",
+      "article_ifab": "Loi 12 (main) et Loi 14 (penalty)"
+    },
+    {
+      "id": "rouge",
+      "titre": "Attaquant seul face au but",
+      "video": "rouge_arbitre.mp4",
+      "var": "rouge_var.mp4",
+      "question": "Faute du dernier défenseur, hors de la surface. Quel carton ?",
+      "choix": ["Aucun carton", "Carton rouge", "Carton jaune"],
+      "bonne_reponse": 1,
+      "explication": "L'attaquant va vers le but avec le ballon et seul le gardien reste devant lui. La faute annule une occasion de but manifeste. Hors de la surface, c'est l'exclusion.",
+      "article_ifab": "Loi 12 (occasion de but manifeste)"
+    },
+    {
+      "id": "ligne",
+      "titre": "Rebond sur la barre",
+      "video": "ligne_arbitre.mp4",
+      "var": "ligne_var.mp4",
+      "question": "Le ballon rebondit près de la ligne. But ou pas but ?",
+      "choix": ["But", "Pas but"],
+      "bonne_reponse": 1,
+      "explication": "Vu du dessus, une partie du ballon reste au-dessus de la ligne. Il y a but seulement si tout le ballon a franchi toute la ligne.",
+      "article_ifab": "Loi 10 (but marqué)"
+    }
+  ]
+}
