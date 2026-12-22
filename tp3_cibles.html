@@ -107,6 +107,12 @@ curseur.addEventListener('click', e => {
   }
 });
 
+/* Correction : A-Frame n'envoie pas de « click » quand le point blanc ne vise rien.
+   On compte donc nous-mêmes les touchers à côté. */
+scene.addEventListener('loaded', () => scene.canvas.addEventListener('click', () => {
+  if (enCours && cible && !curseur.components.cursor.intersectedEl) { erreursEssai++; bip(200, 0.15); }
+}));
+
 document.getElementById('demarrer').onclick = e => {
    e.target.style.display = 'none';
    essais = melanger(ANGLES.flatMap(a => Array(ESSAIS).fill(a)));
